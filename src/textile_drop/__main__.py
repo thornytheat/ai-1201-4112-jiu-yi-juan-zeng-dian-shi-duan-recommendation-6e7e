@@ -24,7 +24,8 @@ def demo(name):
         during = desk.search(station_payload['request'] | {'request_id': 'try-during'}, actor)
         restore = desk.station_registry.rollback(dict(base=updated['revision'], to=origin['revision'], operation_id='demo-restore'))
         after = desk.search(station_payload['request'] | {'request_id': 'try-after'}, actor)
-    return dict(station_initial=origin, normal=prior_station_receipt, incident=updated, degraded=during, rollback=restore, recovered=after)
+        rechecked = desk.search(station_payload['request'] | {'request_id': 'try-recheck', 'previous': 'try-before'}, actor)
+    return dict(station_initial=origin, normal=prior_station_receipt, incident=updated, degraded=during, rollback=restore, recovered=after, recheck=rechecked)
 
 
 def application(parser):

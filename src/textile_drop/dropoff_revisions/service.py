@@ -1,6 +1,29 @@
 from ..contracts import Rejected, identifier, integer, object_value
+from ..donation_advice.recheck import receipt_station_keys
 from .contracts import TextileIntakeAmendment, station_fingerprint
 from .index_storage import CatalogFile, lookup_station_release, read_station_release
+
+
+def only_foreign_readings_changed(book, original, station_head_version):
+    """True when the new release leaves an issued receipt's estimation basis intact.
+
+    A supplementary publication that only adds queue readings for stations the
+    receipt does not name cannot alter the receipt's own estimates, so a retry
+    must reproduce the original result instead of conflicting with it.
+    """
+    if original['against'] == station_head_version:
+        return True
+    previous_chapter = lookup_station_release(book, original['against'])
+    current_chapter = lookup_station_release(book, station_head_version)
+    if previous_chapter['rules'] != current_chapter['rules']:
+        return False
+    locked = receipt_station_keys(original['result'])
+    if locked & set(book['retired']):
+        return False
+    before, after = previous_chapter['records'], current_chapter['records']
+    changed = set(before) ^ set(after)
+    changed.update(key for key in set(before) & set(after) if before[key] != after[key])
+    return not (locked & changed)
 
 
 def replay(book, name, digest):
@@ -97,11 +120,17 @@ class TextileIntakeRegister:
                 raise Rejected('catalog-empty', 'Initial catalog publication required', 503)
             station_chosen = station_head_version if donation_drop_need.station_edition_id is None else donation_drop_need.station_edition_id
             if original:
-                if (original['principal'], original['stamp'], original['against']) != (station_principal, station_stamp, station_head_version):
+                compatible = (original['principal'], original['stamp']) == (station_principal, station_stamp) and (
+                    original['against'] == station_head_version or only_foreign_readings_changed(book, original, station_head_version))
+                if not compatible:
                     raise Rejected('decision-id-in-use', 'This identifier already belongs to a different decision', 409)
                 return original['result']
             prior_station_receipt = book['receipts'].get(donation_drop_need.previous) if donation_drop_need.previous else None
+            if donation_drop_need.previous and prior_station_receipt is None:
+                raise Rejected('unknown-previous-receipt', 'This prior receipt was never issued in this catalog', 409)
             earlier = prior_station_receipt['result'] if prior_station_receipt and prior_station_receipt['principal'] == station_principal else None
+            if prior_station_receipt and earlier is None:
+                raise Rejected('previous-receipt-unavailable', 'A prior receipt must belong to the same reader', 409)
             station_response = evaluate_station(read_station_release(book, station_chosen, self.station_term_extractor), None, earlier)
             book['receipts'][donation_drop_need.station_token] = {'principal': station_principal, 'stamp': station_stamp, 'against': station_head_version, 'result': station_response}
             return station_response

@@ -9,6 +9,7 @@ from .collection_capacity.service import screen_textile_intakes, visible_textile
 from .visit_observations.service import context_for_textile_intakes 
 from .detour_order.service import order_station_matches
 from .donation_advice.service import write_donation_advice
+from .donation_advice.recheck import recheck_donation_advice
 
 TITLE = '旧衣捐赠点时段推荐'
 PACKAGE = 'textile_drop'
@@ -18,7 +19,8 @@ STATION_EXPOSURE_ENABLED = False
 
 class TextileIntakeDesk:
     def __init__(self, path):
-        self.station_registry = TextileIntakeRegister(path, index_textile_intake, retire_textile_intake_withdrawals=False, validate=check_station_publication)
+        # 已撤回的排队读数不能通过目录回滚重新参与估时，撤下即永久退出。
+        self.station_registry = TextileIntakeRegister(path, index_textile_intake, retire_textile_intake_withdrawals=True, validate=check_station_publication)
 
     def health(self):
         station_edition_id = self.station_registry.current_station()
@@ -33,6 +35,9 @@ class TextileIntakeDesk:
 
         def evaluate_station(station_edition, traffic, prior_station_receipt):
             station_query = parse_station_query(donation_drop_need, station_edition.station_rules)
+
+            if prior_station_receipt is not None:
+                return recheck_donation_advice(station_edition, station_query, prior_station_receipt)
 
             station_visible, station_exclusions = visible_textile_intakes(station_edition, station_query)
             pool = retrieve_textile_intakes(station_query, station_edition, station_visible)
